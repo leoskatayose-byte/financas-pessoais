@@ -4629,8 +4629,11 @@ function conferirParcelamentos(){
       const cont={};
       itens.forEach(x=>{const v=Math.round(x.valor*100);cont[v]=(cont[v]||0)+1});
       const comum=+Object.keys(cont).sort((a,b)=>cont[b]-cont[a])[0];
-      const fora=itens.filter(x=>Math.round(x.valor*100)!==comum);
-      av.push({tipo:'olhar',
+      /* Centavos de diferença são o arredondamento da própria loja: 547,50 em
+         3x dá 182,51 + 182,49 + 182,50. Isso não é ponto para olhar. Só
+         destoa de verdade o que passa de dez centavos. */
+      const fora=itens.filter(x=>Math.abs(Math.round(x.valor*100)-comum)>10);
+      if(fora.length)av.push({tipo:'olhar',
         titulo:'"'+nome+'" tem parcela de valor diferente',
         txt:'A maior parte é de '+brl(comum/100)+', mas '+
           fora.map(x=>'a '+(x.parcela||1)+'/'+tot+' é de '+brl(x.valor)).join(', ')+
@@ -8065,7 +8068,7 @@ const SESSAO = 'lidere_fp_sessao';
    Serve para o app perceber sozinho que já existe versão mais nova publicada
    do que a que está aberta neste navegador: quem usa o sistema recebe as
    melhorias sem precisar saber o que é cache. */
-const APP_BUILD = '2026-11-25.1009';
+const APP_BUILD = '2026-11-25.1047';
 let avisouVersao = false, ultimaChecagem = 0;
 
 async function checaVersao() {

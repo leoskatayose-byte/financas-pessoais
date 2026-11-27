@@ -4,6 +4,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Finanças Pessoais · LIDERE</title>
 <meta name="theme-color" content="#070d0f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Finanças">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2064%2064'%3E%3Crect%20width='64'%20height='64'%20rx='14'%20fill='%230d1618'/%3E%3Crect%20x='15'%20y='34'%20width='9'%20height='16'%20rx='2.5'%20fill='%232ee6c0'/%3E%3Crect%20x='27'%20y='24'%20width='9'%20height='26'%20rx='2.5'%20fill='%232ee6c0'/%3E%3Crect%20x='39'%20y='14'%20width='9'%20height='36'%20rx='2.5'%20fill='%23D4A840'/%3E%3C/svg%3E">
 <style>
 /* ==========================================================================
@@ -1518,7 +1522,13 @@ tr.lin-neg td{background:color-mix(in srgb,var(--neg) 6%,transparent)}
    CELULAR · até 700px o sistema vira aplicativo
    ========================================================================== */
 @media(max-width:700px){
-  body{font-size:15px;-webkit-tap-highlight-color:transparent;overscroll-behavior-y:none}
+  body{font-size:15px;-webkit-tap-highlight-color:transparent}
+  .overlay>.modal,.kb,.tabs,.at,.ch{overscroll-behavior:contain}
+  .cn-i{position:relative}
+  .cn-n{position:absolute;top:2px;left:calc(50% + 6px);min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--neg);color:#fff;
+    font-size:10.5px;font-weight:800;line-height:18px;text-align:center;font-style:normal;box-shadow:0 0 0 2px var(--panel)}
+  .cn-n.dot{min-width:10px;width:10px;height:10px;padding:0;top:6px;left:calc(50% + 8px)}
+  .ml-app{display:block;font-size:12px;color:var(--mut);font-weight:400;margin-top:2px;line-height:1.35}
   .side,.scrim,.burger,.topbar h1,#nuvemStatus,#btOlho{display:none!important}
   .shell{display:block}
   .page{padding:14px 16px calc(104px + env(safe-area-inset-bottom))}
@@ -3258,9 +3268,14 @@ function renderCelNav(){
   const el=document.getElementById('celNav');if(!el)return;
   const raiz=CEL_RAIZ.indexOf(activeTab)>=0?activeTab:'mais';
   const b=(id,lbl)=>`<button class="cn-i ${raiz===id?'on':''}" data-id="${id}" onclick="celIr('${id}')" ${raiz===id?'aria-current="page"':''}>${celSvg(id)}<span>${lbl}</span></button>`;
-  el.innerHTML=b('dashboard','Início')+b('lancamentos','Extrato')
+  const selo=(h,n,dot)=>n?h.replace('</span></button>','</span><i class="cn-n'+(dot?' dot':'')+'">'+(dot?'':(n>99?'99+':n))+'</i></button>'):h;
+  let semC=0,fatAtr=0,alerta=0;
+  try{semC=resumo(mesAtual).semConta.length}catch(e){}
+  try{fatAtr=DB.cartoes.reduce((s,c)=>s+faturasEmAberto(c.id).length,0)}catch(e){}
+  try{alerta=projecao().alertas.length}catch(e){}
+  el.innerHTML=b('dashboard','Início')+selo(b('lancamentos','Extrato'),semC)
     +`<button class="cn-add" onclick="celAdd()" aria-label="Adicionar"><i>＋</i></button>`
-    +b('cartoes','Cartões')+b('mais','Mais');
+    +selo(b('cartoes','Cartões'),fatAtr)+selo(b('mais','Mais'),alerta,true);
 }
 
 /* ---------- cabeçalho de uma linha ---------- */
@@ -3282,10 +3297,10 @@ function celTopo(){
   const volta=celTemVolta();
   const esq=volta
     ?`<button class="tc-b" onclick="celVolta()" aria-label="Voltar"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>`
-    :`<button class="uavatar tc-av" onclick="go('perfil')" aria-label="Perfil">${esc(ini)}</button>`;
+    :`<button class="uavatar tc-av" onclick="celIr('mais')" aria-label="Conta">${esc(ini)}</button>`;
   const meio=volta?`<b class="tc-tit">${esc(tit)}</b>`
     :activeTab==='dashboard'
-      ?`<div class="tc-ola">${pri?`Olá, <b class="brilha">${esc(pri)}</b>`:`<button class="tc-nome" onclick="go('perfil')">Olá! Como posso te chamar?</button>`}</div>`
+      ?`<div class="tc-ola">${pri?`${saudacao()}, <b class="brilha">${esc(pri)}</b>`:`<button class="tc-nome" onclick="go('perfil')">${saudacao()}! Como posso te chamar?</button>`}</div>`
       :`<b class="tc-tit">${esc(tit)}</b>`;
   return `<div class="tc-linha">${esq}${meio}
     <button class="tc-b" onclick="trocaOculto()" aria-label="${DB.oculto?'Mostrar valores':'Ocultar valores'}" aria-pressed="${!!DB.oculto}"><span class="tc-olho">${DB.oculto?OLHO_FECHADO:OLHO_ABERTO}</span></button></div>${celAviso()}`;
@@ -3491,6 +3506,7 @@ function viewMais(){
     +g('Sistema',[celLinha(celIcone('config'),'Configurações',"go('config')"),
         celLinha(celGicone('olho'),DB.oculto?'Mostrar valores':'Ocultar valores','trocaOculto()'),
         (typeof guiaPodeRodar==='function'&&guiaPodeRodar())?celLinha(celIcone('principios'),'Guia do sistema','openGuiaMenu()'):''])
+    +`<div class="ml"><div class="ml-i">${celGicone('importa')}<span>Instalar como aplicativo<small class="ml-app">no iPhone: Compartilhar › Adicionar à Tela de Início · no Android: menu ⋮ › Instalar app</small></span></div></div>`
     +`<div class="ml"><button class="ml-i sair" onclick="sair()">${celIcone('sair')}<span>Sair</span></button></div>
     <div class="ml-logo">${LOGO_SVG}</div>`;
 }
@@ -8643,7 +8659,7 @@ const SESSAO = 'lidere_fp_sessao';
    Serve para o app perceber sozinho que já existe versão mais nova publicada
    do que a que está aberta neste navegador: quem usa o sistema recebe as
    melhorias sem precisar saber o que é cache. */
-const APP_BUILD = '2026-11-25.1115';
+const APP_BUILD = '2026-11-27.1154';
 let avisouVersao = false, ultimaChecagem = 0;
 
 async function checaVersao() {

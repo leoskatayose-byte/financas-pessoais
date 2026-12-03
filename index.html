@@ -2843,11 +2843,18 @@ function mesesComDados(){
   return [...s].filter(Boolean).sort();
 }
 
+/* Transferência entre as suas contas (03/12/2026): o dinheiro só trocou de
+   banco. Somando todas as contas juntas, ela não é entrada nem saída; antes
+   os dois lados entravam e o total dobrava. Olhando um banco só, continua
+   contando, porque para aquele banco o dinheiro entrou ou saiu de verdade. */
+const semEntreContas=L=>L.filter(l=>!l.transfId);
 /* Resumo financeiro do mês, o coração dos cálculos */
 function resumo(mk){
-  const L=lancsDoMes(mk), F=fatDoMes(mk);
-  const entradas=L.reduce((s,l)=>s+(l.entrada||0),0);
-  const saidas=L.reduce((s,l)=>s+(l.saida||0),0);
+  const L=lancsDoMes(mk), F=fatDoMes(mk), LX=semEntreContas(L);
+  const entradas=LX.reduce((s,l)=>s+(l.entrada||0),0);
+  const saidas=LX.reduce((s,l)=>s+(l.saida||0),0);
+  const variacao=L.reduce((s,l)=>s+(l.entrada||0)-(l.saida||0),0);
+  const entreContas=Math.round(L.filter(l=>l.transfId).reduce((s,l)=>s+(l.saida||0),0)*100)/100;
   const saldoIni=saldoInicialTotal(mk);
   const receitas={}, despesas={}, neutras={}, semConta=[];
   L.forEach(l=>{
@@ -2855,7 +2862,7 @@ function resumo(mk){
     const g=grupoDe(l.cod), t=tipoDe(l.cod);
     if(t==='RECEITA')receitas[g]=(receitas[g]||0)+(l.entrada||0)-(l.saida||0);
     else if(t==='DESPESA')despesas[g]=(despesas[g]||0)+(l.saida||0)-(l.entrada||0);
-    else {neutras[g]=neutras[g]||{e:0,s:0};neutras[g].e+=(l.entrada||0);neutras[g].s+=(l.saida||0)}
+    else if(!l.transfId){neutras[g]=neutras[g]||{e:0,s:0};neutras[g].e+=(l.entrada||0);neutras[g].s+=(l.saida||0)}
   });
   F.forEach(f=>{
     if(!f.cod||!PM()[f.cod]){semConta.push(f);return}
@@ -2867,7 +2874,7 @@ function resumo(mk){
   const totRec=Object.values(receitas).reduce((a,b)=>a+b,0);
   const totDesp=Object.values(despesas).reduce((a,b)=>a+b,0);
   const porCartao=DB.cartoes.map(c=>({id:c.id,nome:c.nome,total:F.filter(f=>f.cartaoId===c.id).reduce((s,f)=>s+(f.valor||0),0)}));
-  return {mk,L,F,entradas,saidas,saldoIni,saldoFim:saldoIni+entradas-saidas,receitas,despesas,neutras,
+  return {mk,L,F,entradas,saidas,entreContas,saldoIni,saldoFim:saldoIni+variacao,receitas,despesas,neutras,
           totRec,totDesp,resultado:totRec-totDesp,porCartao,semConta,
           totCartoes:porCartao.reduce((s,c)=>s+c.total,0)};
 }
@@ -3447,7 +3454,7 @@ function viewLancCel(){
   let list=lancsDoMes(mesAtual,filtroConta);
   const c=contaPorId(contaSel);
   const saldo=c?saldoInicialMes(c.id,mesAtual)+list.reduce((s,l)=>s+(l.entrada||0)-(l.saida||0),0):resumo(mesAtual).saldoFim;
-  const e=list.reduce((s,l)=>s+(l.entrada||0),0), sa=list.reduce((s,l)=>s+(l.saida||0),0);
+  const LT=c?list:semEntreContas(list), e=LT.reduce((s,l)=>s+(l.entrada||0),0), sa=LT.reduce((s,l)=>s+(l.saida||0),0);
   const semC=list.filter(l=>!l.cod||!PM()[l.cod]).length;
   if(filtroBusca){const q=filtroBusca.toUpperCase();list=list.filter(l=>(l.desc||'').toUpperCase().includes(q)||nomeConta(l.cod).toUpperCase().includes(q))}
   const itens=list.slice().sort((a,b)=>b.data.localeCompare(a.data)).map(l=>celDoLanc(l,!c));
@@ -4807,7 +4814,7 @@ function viewEscolhaBanco(){
         <span class="muted">${mv.length} lanç.</span></div>
       <span class="bsel-go">abrir o extrato →</span>
     </button>`};
-  const T=lancsDoMes(mesAtual);
+  const T=semEntreContas(lancsDoMes(mesAtual));
   const totE=T.reduce((s,l)=>s+(l.entrada||0),0), totS=T.reduce((s,l)=>s+(l.saida||0),0);
   const todas=`<button class="bsel geral" onclick="escolheConta('todas')">
       <div class="bsel-t"><span class="bmark" style="background:var(--raise)"><svg viewBox="0 0 40 40">
@@ -4854,7 +4861,8 @@ function viewLanc(){
     </tr>`;
   }).join('');
 
-  const tot={e:list.reduce((s,l)=>s+(l.entrada||0),0),s:list.reduce((s,l)=>s+(l.saida||0),0)};
+  const LT=única?list:semEntreContas(list);
+  const tot={e:LT.reduce((s,l)=>s+(l.entrada||0),0),s:LT.reduce((s,l)=>s+(l.saida||0),0)};
   const cab=contas.map(c=>`<option value="${c.id}" ${filtroConta===c.id?'selected':''}>${esc(c.nome)}</option>`).join('');
   const escolhida=contaPorId(contaSel);
   /* faixa com o banco em que você está: some a dúvida de onde o lançamento cai */
@@ -5873,9 +5881,10 @@ function viewDreNatureza(){
         <tr><td style="padding-left:24px">Investimentos: resgates (entradas)</td><td class="num">${brl(nInvE)}</td><td class="num muted">-</td></tr>
         <tr><td style="padding-left:24px">Transferências / PIX enviados</td><td class="num">${brl(nTrS)}</td><td class="num muted">-</td></tr>
         <tr><td style="padding-left:24px">Transferências / PIX recebidos</td><td class="num">${brl(nTrE)}</td><td class="num muted">-</td></tr>
+        ${r.entreContas?`<tr><td style="padding-left:24px" class="muted">Entre as suas contas (não entra nas entradas e saídas)</td><td class="num muted">${brl(r.entreContas)}</td><td class="num muted">-</td></tr>`:''}
         <tr><td colspan="3" class="muted" style="font-size:11.5px;padding-left:24px;border:none">Aporte não é despesa e resgate não é receita: o dinheiro saiu do caixa e virou patrimônio, ou voltou. Nada aqui muda o lucro acima.</td></tr>
-        <tr class="dre-tot"><td>(=) VARIAÇÃO DO CAIXA NO MÊS</td><td class="num ${(r.entradas-r.saidas)>=0?'pos':'neg'}">${brl(r.entradas-r.saidas)}</td><td class="num muted">-</td></tr>
-        <tr><td colspan="3" class="muted" style="font-size:11.5px;padding-left:24px;border:none">Tudo que entrou menos tudo que saiu das contas, movimentação incluída. ${brl(r.saldoIni)} no começo do mês ${(r.entradas-r.saidas)>=0?'+':'−'} ${brl(Math.abs(r.entradas-r.saidas))} = ${brl(r.saldoFim)} no fim.</td></tr>
+        <tr class="dre-tot"><td>(=) VARIAÇÃO DO CAIXA NO MÊS</td><td class="num ${(r.saldoFim-r.saldoIni)>=0?'pos':'neg'}">${brl(r.saldoFim-r.saldoIni)}</td><td class="num muted">-</td></tr>
+        <tr><td colspan="3" class="muted" style="font-size:11.5px;padding-left:24px;border:none">Tudo que entrou menos tudo que saiu das contas, movimentação incluída. ${brl(r.saldoIni)} no começo do mês ${(r.saldoFim-r.saldoIni)>=0?'+':'−'} ${brl(Math.abs(r.saldoFim-r.saldoIni))} = ${brl(r.saldoFim)} no fim.</td></tr>
       </tbody></table></div>
   </div>
   `+painelMovPat(mesAtual)+`
@@ -8659,7 +8668,7 @@ const SESSAO = 'lidere_fp_sessao';
    Serve para o app perceber sozinho que já existe versão mais nova publicada
    do que a que está aberta neste navegador: quem usa o sistema recebe as
    melhorias sem precisar saber o que é cache. */
-const APP_BUILD = '2026-11-27.1154';
+const APP_BUILD = '2026-12-03.1651';
 let avisouVersao = false, ultimaChecagem = 0;
 
 async function checaVersao() {

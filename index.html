@@ -1778,7 +1778,7 @@ tr.lin-neg td{background:color-mix(in srgb,var(--neg) 6%,transparent)}
       </div>
     </div>
     <div class="fgrid">
-      <div class="field"><label>Data *</label><input type="date" id="l_data"></div>
+      <div class="field"><label>Data *</label><input type="date" id="l_data" onchange="compHint()"></div>
       <div class="field"><label>Conta *</label><select id="l_conta" onchange="encheDestino()"></select></div>
     </div>
     <div class="field"><label>Histórico / descrição *</label><input id="l_desc" placeholder="Ex.: SUPERMERCADO CONDOR" oninput="sugereConta()"></div>
@@ -1786,7 +1786,10 @@ tr.lin-neg td{background:color-mix(in srgb,var(--neg) 6%,transparent)}
       <div class="field"><label>Valor (R$) *</label><input id="l_valor" inputmode="decimal" placeholder="0,00"></div>
       <div class="field" id="l_codBox"><label>Conta do plano *</label><select data-combo id="l_cod" onchange="this.dataset.tocado='1'"></select><div class="hint" id="l_codHint"></div></div>
     </div>
-    <div class="field"><label>Observação</label><input id="l_obs" placeholder="opcional"></div>
+    <div class="fgrid">
+      <div class="field" id="l_compBox"><label>Competência</label><input type="month" id="l_comp" oninput="compHint()"><div class="hint" id="l_compHint">Em branco, vale o mês da data.</div></div>
+      <div class="field"><label>Observação</label><input id="l_obs" placeholder="opcional"></div>
+    </div>
   </div>
   <div class="modal-foot"><button class="btn btn-ghost so-cel-b" id="l_del" onclick="excluiDoModal('ovLanc')">Excluir</button><button class="btn btn-ghost" onclick="closeModal('ovLanc')">Cancelar</button><button class="btn btn-gold" onclick="saveLanc()">Salvar</button></div>
 </div></div>
@@ -2844,6 +2847,15 @@ const mesRefQueVence=(crt,mk)=>crt&&crt.vencProx===false?mk:addMes(mk,-1);
 const vencFatTexto=crt=>!crt||!crt.venc?'-'
   :'dia '+crt.venc+(crt.vencProx===false?'':' do mês seguinte');
 
+/* Competência (28/12/2026): o mês a que a conta se refere. Em branco, é o mês
+   da data. A Prudential de novembro paga em 03/12 tem comp '2026-11': o saldo
+   do banco cai em dezembro (data), mas a despesa entra no resultado e no DRE
+   de novembro. Só receita e despesa seguem a competência; transferência e
+   investimento ficam pela data. */
+const compDe=l=>l.comp||mesDe(l.data);
+const mesCurtoL=mk=>MESES[+mk.slice(5)-1].slice(0,3).toLowerCase()+'/'+mk.slice(2,4);
+const compOutra=l=>!!l.comp&&l.comp!==mesDe(l.data);
+function lancsDaComp(mk){return lancsAtivos().filter(l=>compDe(l)===mk)}
 function lancsDoMes(mk,contaId){return lancsAtivos().filter(l=>mesDe(l.data)===mk&&(!contaId||contaId==='todas'||l.contaId===contaId))}
 function fatDoMes(mk,cartaoId){return fatAtivos().filter(f=>f.mesRef===mk&&(!cartaoId||f.cartaoId===cartaoId))}
 function saldoInicialMes(contaId,mk){
@@ -2855,6 +2867,7 @@ function saldoInicialMes(contaId,mk){
 function saldoInicialTotal(mk){return DB.contas.reduce((s,c)=>s+saldoInicialMes(c.id,mk),0)}
 function mesesComDados(){
   const s=new Set(lancsAtivos().map(l=>mesDe(l.data)));
+  lancsAtivos().forEach(l=>{if(l.comp)s.add(l.comp)});
   fatAtivos().forEach(f=>s.add(f.mesRef));
   alive(DB.cp).forEach(c=>{if(c.venc)s.add(mesDe(c.venc))});
   s.add(mesAtual);
@@ -2868,20 +2881,28 @@ function mesesComDados(){
 const semEntreContas=L=>L.filter(l=>!l.transfId);
 /* Resumo financeiro do mês, o coração dos cálculos */
 function resumo(mk){
-  const L=lancsDoMes(mk), F=fatDoMes(mk), LX=semEntreContas(L);
+  const L=lancsDoMes(mk), F=fatDoMes(mk), LX=semEntreContas(L), LC=lancsDaComp(mk);
   const entradas=LX.reduce((s,l)=>s+(l.entrada||0),0);
   const saidas=LX.reduce((s,l)=>s+(l.saida||0),0);
   const variacao=L.reduce((s,l)=>s+(l.entrada||0)-(l.saida||0),0);
   const entreContas=Math.round(L.filter(l=>l.transfId).reduce((s,l)=>s+(l.saida||0),0)*100)/100;
   const saldoIni=saldoInicialTotal(mk);
   const receitas={}, despesas={}, neutras={}, semConta=[];
+  /* caixa (data): o que não tem conta e o que é neutro */
   L.forEach(l=>{
     if(!l.cod||!PM()[l.cod]){semConta.push(l);return}
     const g=grupoDe(l.cod), t=tipoDe(l.cod);
+    if(t!=='RECEITA'&&t!=='DESPESA'&&!l.transfId){neutras[g]=neutras[g]||{e:0,s:0};neutras[g].e+=(l.entrada||0);neutras[g].s+=(l.saida||0)}
+  });
+  /* resultado (competência): receita e despesa do mês a que se referem */
+  LC.forEach(l=>{
+    if(!l.cod||!PM()[l.cod])return;
+    const g=grupoDe(l.cod), t=tipoDe(l.cod);
     if(t==='RECEITA')receitas[g]=(receitas[g]||0)+(l.entrada||0)-(l.saida||0);
     else if(t==='DESPESA')despesas[g]=(despesas[g]||0)+(l.saida||0)-(l.entrada||0);
-    else if(!l.transfId){neutras[g]=neutras[g]||{e:0,s:0};neutras[g].e+=(l.entrada||0);neutras[g].s+=(l.saida||0)}
   });
+  const ehRes=l=>l.cod&&PM()[l.cod]&&['RECEITA','DESPESA'].includes(tipoDe(l.cod));
+  const deOutroMes=LC.filter(l=>compOutra(l)&&ehRes(l)), paraOutroMes=L.filter(l=>compOutra(l)&&ehRes(l));
   F.forEach(f=>{
     if(!f.cod||!PM()[f.cod]){semConta.push(f);return}
     const g=grupoDe(f.cod), t=tipoDe(f.cod);
@@ -2892,7 +2913,7 @@ function resumo(mk){
   const totRec=Object.values(receitas).reduce((a,b)=>a+b,0);
   const totDesp=Object.values(despesas).reduce((a,b)=>a+b,0);
   const porCartao=DB.cartoes.map(c=>({id:c.id,nome:c.nome,total:F.filter(f=>f.cartaoId===c.id).reduce((s,f)=>s+(f.valor||0),0)}));
-  return {mk,L,F,entradas,saidas,entreContas,saldoIni,saldoFim:saldoIni+variacao,receitas,despesas,neutras,
+  return {mk,L,LC,F,deOutroMes,paraOutroMes,entradas,saidas,entreContas,saldoIni,saldoFim:saldoIni+variacao,receitas,despesas,neutras,
           totRec,totDesp,resultado:totRec-totDesp,porCartao,semConta,
           totCartoes:porCartao.reduce((s,c)=>s+c.total,0)};
 }
@@ -3400,7 +3421,7 @@ function celDoLanc(l,comBanco){
   const para=l.patId?((DB.pat.find(x=>x.id===l.patId)||{}).ativo||''):'';
   return {data:l.data,desc:l.desc,grupo:sem?'OUTROS':(l.transfId?'TRANSFERÊNCIAS':grupoDe(l.cod)),
     valor:(l.entrada||0)-(l.saida||0),js:`openLanc('${l.id}')`,
-    sub:(sem?'<i class="cl-al">sem classificação</i>':esc(para?'para '+para:celNomeCurto(l.cod)))+(comBanco?' · '+esc(bcoNome(l.contaId)):'')};
+    sub:(sem?'<i class="cl-al">sem classificação</i>':esc(para?'para '+para:celNomeCurto(l.cod)))+(comBanco?' · '+esc(bcoNome(l.contaId)):'')+(compOutra(l)?' · comp. '+mesCurtoL(l.comp):'')};
 }
 function celDaFat(f,comCartao){
   const sem=!f.cod||!PM()[f.cod];
@@ -4869,7 +4890,7 @@ function viewLanc(){
     return `<tr>
       <td class="num dim" data-l="Data">${fmtBR(l.data)}</td>
       <td class="muted so-desk" style="font-size:11px">${diaSem(l.data)}</td>
-      <td class="cel-t" data-l="Histórico"><b>${esc(l.desc)}</b>${paraOnde(l)}${l.obs?`<div class="muted" style="font-size:11px">${esc(l.obs)}</div>`:''}</td>
+      <td class="cel-t" data-l="Histórico"><b>${esc(l.desc)}</b>${compOutra(l)?` <span class="chip chip-n" title="Entra no resultado de ${esc(mesLabel(l.comp))}">comp. ${mesCurtoL(l.comp)}</span>`:''}${paraOnde(l)}${l.obs?`<div class="muted" style="font-size:11px">${esc(l.obs)}</div>`:''}</td>
       <td class="dim" style="font-size:12px" data-l="Conta">${l.cod&&PM()[l.cod]?esc(nomeConta(l.cod)):'<span class="chip chip-bad">sem conta</span>'}</td>
       <td data-l="Grupo">${g?`<span class="chip chip-n" style="color:${gCor(g)}">${esc(gLbl(g))}</span>`:''}</td>
       <td class="num pos ${l.entrada?'':'vazia'}" data-l="Entrada">${l.entrada?brl(l.entrada):''}</td>
@@ -5874,6 +5895,7 @@ function viewDreNatureza(){
   return `<div class="panel">
     <div class="panel-head"><h2>DRE · Demonstração do Resultado Pessoal<small>${mesLabel(mesAtual)} · despesas = razão + compras nos cartões</small></h2></div>
     ${alertaFora}
+    ${r.deOutroMes.length||r.paraOutroMes.length?`<div class="alert"><span>🗓</span><div>Por competência.${r.deOutroMes.length?` Entra aqui ${r.deOutroMes.length===1?'1 conta paga':r.deOutroMes.length+' contas pagas'} em outro mês: ${r.deOutroMes.map(l=>`<b>${esc(l.desc)}</b> ${brl((l.saida||0)+(l.entrada||0))} paga em ${fmtBR(l.data)}`).join(', ')}.`:''}${r.paraOutroMes.length?` Fica${r.paraOutroMes.length===1?'':'m'} de fora ${r.paraOutroMes.length===1?'1 conta paga':r.paraOutroMes.length+' contas pagas'} neste mês que se refere${r.paraOutroMes.length===1?'':'m'} a outro: ${r.paraOutroMes.map(l=>`<b>${esc(l.desc)}</b> ${brl((l.saida||0)+(l.entrada||0))} (${esc(mesLabel(l.comp))})`).join(', ')}.`:''} A variação do caixa, no fim, continua pela data do pagamento.</div></div>`:''}
     ${r.semConta.length?`<div class="alert bad"><span>⚠️</span><div>${r.semConta.length} lançamento(s) sem conta do plano estão fora deste DRE (total ${brl(r.semConta.reduce((s,x)=>s+(x.saida||x.valor||0)-(x.entrada||0),0))}).</div></div>`:''}
     <div class="tbl-scroll"><table>
       <thead><tr><th>Conta / descrição</th><th class="num">Valor (R$)</th><th class="num">% Rec.</th></tr></thead>
@@ -7010,10 +7032,10 @@ function viewDre(){
 }
 function dreItens(mk){
   const out=[];
-  lancsDoMes(mk).forEach(l=>{
+  lancsDaComp(mk).forEach(l=>{
     const t=tipoDe(l.cod); if(t!=='RECEITA'&&t!=='DESPESA')return;
     const v=t==='RECEITA'?(l.entrada||0)-(l.saida||0):(l.saida||0)-(l.entrada||0);
-    out.push({tipo:t,cod:l.cod,desc:l.desc,valor:v,data:l.data,onde:bcoNome(l.contaId),ref:'lanc:'+l.id});
+    out.push({tipo:t,cod:l.cod,desc:l.desc+(compOutra(l)?' (pago em '+fmtBR(l.data)+')':''),valor:v,data:l.data,onde:bcoNome(l.contaId),ref:'lanc:'+l.id,chave:l.desc});
   });
   fatDoMes(mk).forEach(f=>{
     const t=tipoDe(f.cod); if(t!=='RECEITA'&&t!=='DESPESA')return;
@@ -7180,6 +7202,7 @@ function openLanc(id){
   document.getElementById('l_desc').value=l?l.desc:'';
   document.getElementById('l_valor').value=l?n0(l.entrada||l.saida):'';
   document.getElementById('l_obs').value=l?(l.obs||''):'';
+  document.getElementById('l_comp').value=l&&compOutra(l)?l.comp:'';compHint();
   const sel=document.getElementById('l_cod');sel.dataset.auto='';sel.dataset.tocado='';
   encheCodLanc();sel.value=l?l.cod:'';
   document.getElementById('l_codHint').textContent='';
@@ -7197,6 +7220,13 @@ function openLanc(id){
   document.getElementById('ovLanc').classList.add('show');
   setTimeout(()=>document.getElementById('l_desc').focus(),60);
 }
+/* competência: só guarda quando é outro mês que não o da data */
+function compHint(){
+  const c=document.getElementById('l_comp').value, d=document.getElementById('l_data').value, h=document.getElementById('l_compHint');
+  if(!h)return;
+  h.innerHTML=!c||c===mesDe(d)?'Em branco, vale o mês da data.'
+    :'Entra no resultado e no DRE de <b>'+esc(mesLabel(c))+'</b>. O saldo do banco continua pela data.';
+}
 function saveLanc(){
   const desc=document.getElementById('l_desc').value.trim();
   const valor=parseNum(document.getElementById('l_valor').value);
@@ -7211,8 +7241,11 @@ function saveLanc(){
 
   if(curDir==='T')return saveTransf({id,data,contaId,desc,cod,valor,obs});
 
+  const cv=document.getElementById('l_comp').value, comp=cv&&/^\d{4}-\d{2}$/.test(cv)&&cv!==mesDe(data)?cv:undefined;
   const o={data,contaId,desc,cod,entrada:curDir==='E'?valor:0,saida:curDir==='S'?valor:0,obs};
-  if(id)Object.assign(DB.lanc.find(x=>x.id===id),o); else DB.lanc.push({id:uid(),...o});
+  const alvo=id?DB.lanc.find(x=>x.id===id):{id:uid()};
+  Object.assign(alvo,o);if(comp)alvo.comp=comp;else delete alvo.comp;
+  if(!id)DB.lanc.push(alvo);
   if(mesDe(data)!==mesAtual)mesAtual=mesDe(data);
   save();closeModal('ovLanc');render();toast('Lançamento salvo');
 }
@@ -8686,7 +8719,7 @@ const SESSAO = 'lidere_fp_sessao';
    Serve para o app perceber sozinho que já existe versão mais nova publicada
    do que a que está aberta neste navegador: quem usa o sistema recebe as
    melhorias sem precisar saber o que é cache. */
-const APP_BUILD = '2026-12-07.1719';
+const APP_BUILD = '2026-12-28.1545';
 let avisouVersao = false, ultimaChecagem = 0;
 
 async function checaVersao() {
